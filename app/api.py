@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import domain
+from .mcp_server import mcp
 from .services import curator
 from .store import db, learning, projects, proposals, questions
 
@@ -43,7 +44,10 @@ def _guard(fn):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
-    yield
+    # 挂载式 streamable-http 必须在父应用 lifespan 内跑 session manager，
+    # 否则 /mcp 端点不工作（同 src-feeds / compass / anchor 的做法）。
+    async with mcp.session_manager.run():
+        yield
 
 
 app = FastAPI(title="deputy 决策中枢", version="0.1.0", lifespan=lifespan)
@@ -457,3 +461,9 @@ def index() -> FileResponse:
 
 if WEB_DIR.exists():
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+
+# ---------- MCP streamable-http（容器部署用） ----------
+# mount("/") + 子应用默认路径 /mcp：精确命中 /mcp；必须挂在路由表最后，
+# 不然 mount("/") 会吞掉 /api/*。宿主机 stdio 入口（python -m app.mcp_server）不变。
+app.mount("/", mcp.streamable_http_app())
